@@ -11,6 +11,7 @@ from database import (
     DatabaseConfigurationError,
     SupabaseRepository,
     create_supabase_client,
+    load_database_config,
 )
 
 pytestmark = pytest.mark.integration
@@ -225,3 +226,24 @@ def test_connection_failure_raises_controlled_error() -> None:
             config={"SUPABASE_URL": "https://example.supabase.co", "SUPABASE_KEY": "key"},
             client_factory=failing_factory,
         )
+
+
+def test_specific_database_error_is_not_masked() -> None:
+    def failing_factory(_url: str, _key: str) -> Any:
+        raise DatabaseConnectionError("Supabase client library is not installed.")
+
+    with pytest.raises(DatabaseConnectionError, match="not installed"):
+        create_supabase_client(
+            config={"SUPABASE_URL": "https://example.supabase.co", "SUPABASE_KEY": "key"},
+            client_factory=failing_factory,
+        )
+
+
+def test_load_database_config_trims_values_and_marks_blanks_missing() -> None:
+    config, missing = load_database_config(
+        config={"SUPABASE_URL": "  https://example.supabase.co  ", "SUPABASE_KEY": "   "}
+    )
+
+    assert config.supabase_url == "https://example.supabase.co"
+    assert config.supabase_key is None
+    assert missing == ["SUPABASE_KEY"]

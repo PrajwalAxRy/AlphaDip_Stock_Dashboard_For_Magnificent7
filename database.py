@@ -18,9 +18,16 @@ class DatabaseConfig:
 
 def load_database_config(config: Dict[str, str] | None = None) -> tuple[DatabaseConfig, List[str]]:
     source = config or os.environ
+
+    def _normalized(value: Any) -> str | None:
+        if value is None:
+            return None
+        text = str(value).strip()
+        return text or None
+
     db_config = DatabaseConfig(
-        supabase_url=source.get("SUPABASE_URL"),
-        supabase_key=source.get("SUPABASE_KEY"),
+        supabase_url=_normalized(source.get("SUPABASE_URL")),
+        supabase_key=_normalized(source.get("SUPABASE_KEY")),
     )
 
     missing = []
@@ -64,8 +71,10 @@ def create_supabase_client(
 
     try:
         return resolved_client_factory(db_config.supabase_url, db_config.supabase_key)
+    except DatabaseError:
+        raise
     except Exception as exc:
-        raise DatabaseConnectionError("Unable to connect to Supabase.") from exc
+        raise DatabaseConnectionError(f"Unable to connect to Supabase: {exc}") from exc
 
 
 class SupabaseRepository:
