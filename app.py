@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
+from html import escape
+from pathlib import Path
 from statistics import mean
 from typing import Any, Iterable, List, Sequence
 
@@ -59,6 +61,200 @@ class CommandCenterResult:
     read_only_mode: bool
     market_closed: bool = False
     stale_tickers: list[str] = field(default_factory=list)
+
+
+def _inject_styles() -> None:
+    stylesheet_path = Path(__file__).resolve().parent / "assets" / "style.css"
+    if not stylesheet_path.exists():
+        return
+    css = stylesheet_path.read_text(encoding="utf-8")
+    st.markdown(f"<style>{css}</style>", unsafe_allow_html=True)
+
+
+def _apply_theme_attribute(dark_mode: bool) -> None:
+    theme_name = "dark" if dark_mode else "light"
+    st.markdown(
+        (
+            "<script>"
+            f"document.documentElement.setAttribute('data-theme', '{theme_name}');"
+            "</script>"
+        ),
+        unsafe_allow_html=True,
+    )
+
+
+def _render_top_nav() -> None:
+    st.markdown(
+        (
+            "<div class='top-nav'>"
+            "<div><div class='top-nav-title'>AlphaDip Intelligence Dashboard</div>"
+            "<div class='top-nav-sub'>Track quality entries with a clear, evidence-based conviction framework.</div></div>"
+            "<div class='top-nav-sub numeric'>Trigger → Monitor → Confirm</div>"
+            "</div>"
+        ),
+        unsafe_allow_html=True,
+    )
+
+
+def _numeric(values: Sequence[Any]) -> list[float]:
+    numbers: list[float] = []
+    for value in values:
+        if isinstance(value, (int, float)):
+            numbers.append(float(value))
+    return numbers
+
+
+def _monitor_band(monitor_meter: str) -> str:
+    if not monitor_meter:
+        return "N/A"
+    normalized = monitor_meter.replace("🟢", "").replace("🟠", "").replace("🔴", "").strip()
+    if "(" in normalized:
+        return normalized.split("(", 1)[0].strip()
+    return normalized
+
+
+def _render_kpi_cards(rows: Sequence[dict[str, Any]]) -> None:
+    prices = _numeric([row.get("Price") for row in rows])
+    price_gaps = _numeric([row.get("Price Gap %") for row in rows])
+
+    strike_zone_count = sum(1 for row in rows if _monitor_band(str(row.get("Monitor Meter", ""))).lower() == "strike zone")
+    recovery_count = sum(1 for row in rows if row.get("Trend") == "🚀")
+
+    avg_price = mean(prices) if prices else 0.0
+    avg_gap = mean(price_gaps) if price_gaps else 0.0
+    trend_fill = min(100.0, max(8.0, abs(avg_gap) * 2.5))
+
+    st.markdown(
+        (
+            "<div class='kpi-grid'>"
+            "<div class='kpi-card'>"
+            "<div class='kpi-label'>Tracked Tickers</div>"
+            f"<div class='kpi-value'>{len(rows)}</div>"
+            "<div class='kpi-sub'>Live symbols in your portfolio watchlist</div>"
+            f"<div class='kpi-trend'><span style='width:{min(100, max(10, len(rows) * 9)):.0f}%'></span></div>"
+            "</div>"
+            "<div class='kpi-card'>"
+            "<div class='kpi-label'>Average Live Price</div>"
+            f"<div class='kpi-value'>${avg_price:,.2f}</div>"
+            "<div class='kpi-sub'>Mean quote across current watchlist</div>"
+            f"<div class='kpi-trend'><span style='width:{min(100, max(12, avg_price % 100)):.0f}%'></span></div>"
+            "</div>"
+            "<div class='kpi-card'>"
+            "<div class='kpi-label'>Average Price Gap</div>"
+            f"<div class='kpi-value'>{avg_gap:.2f}%</div>"
+            "<div class='kpi-sub'>Distance from 52-week highs</div>"
+            f"<div class='kpi-trend'><span style='width:{trend_fill:.0f}%'></span></div>"
+            "</div>"
+            "<div class='kpi-card'>"
+            "<div class='kpi-label'>Strike Zone Setups</div>"
+            f"<div class='kpi-value'>{strike_zone_count}</div>"
+            f"<div class='kpi-sub'>{recovery_count} currently above 50-day trend</div>"
+            f"<div class='kpi-trend'><span style='width:{min(100, max(8, strike_zone_count * 24)):.0f}%'></span></div>"
+            "</div>"
+            "</div>"
+        ),
+        unsafe_allow_html=True,
+    )
+
+
+def _render_watchlist_table(rows: Sequence[dict[str, Any]]) -> None:
+    if not rows:
+        return
+
+    row_markup: list[str] = []
+    for row in rows:
+        ticker = escape(str(row.get("Ticker", "")))
+        price = row.get("Price", "N/A")
+        gap = row.get("Price Gap %", "N/A")
+        trend = escape(str(row.get("Trend", "N/A")))
+        band = escape(_monitor_band(str(row.get("Monitor Meter", "N/A"))))
+
+        if isinstance(price, (int, float)):
+            price_display = f"${float(price):,.2f}"
+        else:
+            price_display = str(price)
+
+        gap_display = f"{float(gap):.2f}%" if isinstance(gap, (int, float)) else str(gap)
+
+        row_markup.append(
+            "<tr>"
+            f"<td><strong>{ticker}</strong></td>"
+            f"<td class='numeric'>{escape(price_display)}</td>"
+            f"<td><span class='metric-highlight'>{escape(gap_display)}</span></td>"
+            f"<td><span class='status-badge'>{band}</span></td>"
+            f"<td>{trend}</td>"
+            "</tr>"
+        )
+
+    st.markdown(
+        (
+            "<div class='cyber-table-wrap'><table class='cyber-table'>"
+            "<thead><tr>"
+            "<th>Ticker</th><th>Price</th><th>Price Gap</th><th>Monitor Band</th><th>Trend</th>"
+            "</tr></thead><tbody>"
+            + "".join(row_markup)
+            + "</tbody></table></div>"
+        ),
+        unsafe_allow_html=True,
+    )
+
+
+def _render_command_center_intro() -> None:
+    st.markdown(
+        (
+            "<div class='hero-banner'>"
+            "<div class='hero-eyebrow'>Public Beta</div>"
+            "<h2 class='hero-title'>Invest with structure, not noise.</h2>"
+            "<p class='hero-text'>"
+            "AlphaDip combines dip depth, trend confirmation, and fundamentals into one conviction workflow so you can prioritize what deserves attention first."
+            "</p>"
+            "<div class='hero-points'>"
+            "<span>1) Trigger: Identify dislocations</span>"
+            "<span>2) Monitor: Validate trend context</span>"
+            "<span>3) Confirm: Review quality signals</span>"
+            "</div>"
+            "</div>"
+        ),
+        unsafe_allow_html=True,
+    )
+
+
+def _render_command_center_guide() -> None:
+    st.markdown(
+        (
+            "<div class='info-strip'>"
+            "<strong>How to use this page:</strong> Add or remove tickers, refresh quote data, then open Deep Dive for any symbol with strong dislocation and improving trend quality."
+            "</div>"
+        ),
+        unsafe_allow_html=True,
+    )
+
+
+def _render_deep_dive_actions(rows: Sequence[dict[str, Any]]) -> None:
+    st.markdown("### Explore Individual Tickers")
+    st.caption("Open a focused analysis page with score breakdown, historical trend, and commentary.")
+
+    action_cols = st.columns(3)
+    for index, row in enumerate(rows):
+        ticker = str(row.get("Ticker", "")).strip().upper()
+        if not ticker:
+            continue
+        with action_cols[index % 3]:
+            trend = str(row.get("Trend", ""))
+            band = _monitor_band(str(row.get("Monitor Meter", "N/A")))
+            st.markdown(
+                (
+                    "<div class='ticker-action-card'>"
+                    f"<div class='ticker-action-title'>{escape(ticker)}</div>"
+                    f"<div class='ticker-action-sub'>Band: {escape(band)} • Trend: {escape(trend)}</div>"
+                    "</div>"
+                ),
+                unsafe_allow_html=True,
+            )
+            if st.button(f"Open {ticker} Deep Dive", key=f"deep_dive_{ticker}", use_container_width=True):
+                st.session_state["selected_ticker"] = ticker
+                st.session_state["active_view"] = "deep_dive"
+                st.rerun()
 
 
 def get_missing_secrets(required_keys: List[str]) -> List[str]:
@@ -413,10 +609,20 @@ def _build_clients() -> tuple[SupabaseRepository | None, FMPClient | None, YFina
     except DatabaseConfigurationError:
         st.error("SUPABASE_URL or SUPABASE_KEY is missing. Check Streamlit secrets.")
         return None, None, None
-    except DatabaseConnectionError:
-        st.error(
-            "Unable to connect to Supabase. Verify that SUPABASE_URL and SUPABASE_KEY are correct."
-        )
+    except DatabaseConnectionError as exc:
+        message = str(exc).strip()
+        lowered = message.lower()
+        if "not installed" in lowered and "supabase" in lowered:
+            st.error(
+                "Supabase Python client is not available in the active interpreter. "
+                "Activate `AlphDipVenv` and run `pip install -r requirements.txt`."
+            )
+        elif message:
+            st.error(message)
+        else:
+            st.error(
+                "Unable to connect to Supabase. Verify that SUPABASE_URL and SUPABASE_KEY are correct."
+            )
         return None, None, None
     except Exception as exc:
         st.error(f"Unexpected error initializing database: {exc}")
@@ -468,40 +674,47 @@ def _build_clients() -> tuple[SupabaseRepository | None, FMPClient | None, YFina
 
 
 def render_command_center_view() -> None:
+    _render_top_nav()
+    _render_command_center_intro()
+    _render_command_center_guide()
     st.subheader("Command Center")
+    st.caption("Your daily decision workspace for watchlist quality and timing context.")
 
     repository, fmp_client, yfinance_client = _build_clients()
     if repository is None or fmp_client is None or yfinance_client is None:
         st.error("Unable to initialize data clients. Verify Streamlit secrets and connectivity.")
         return
 
-    manage_col, refresh_col = st.columns([3, 1])
+    manage_col, remove_col, refresh_col = st.columns([3, 2, 1])
     with manage_col:
         with st.form("watchlist_add_form", clear_on_submit=True):
-            ticker_input = st.text_input("Add ticker", placeholder="MSFT")
-            submitted = st.form_submit_button("Add")
+            ticker_input = st.text_input("Add ticker to watchlist", placeholder="MSFT")
+            submitted = st.form_submit_button("Add Ticker")
             if submitted:
                 if add_ticker_to_watchlist(repository, ticker_input):
-                    st.success(f"Added {ticker_input.strip().upper()} to watchlist")
+                    st.success(f"{ticker_input.strip().upper()} added to watchlist.")
                 else:
-                    st.warning("Enter a valid ticker symbol")
-
-    refresh_lite = False
-    with refresh_col:
-        refresh_lite = st.button("Manual Refresh", use_container_width=True)
-        if refresh_lite:
-            st.caption("Lite refresh: quote-first update")
+                    st.warning("Enter a valid ticker symbol to continue.")
 
     watchlist = repository.watchlist_list()
     tickers = [row["ticker"] for row in watchlist if row.get("ticker")]
-    if tickers:
-        remove_ticker = st.selectbox("Remove ticker", options=tickers)
-        if st.button("Remove Selected", use_container_width=True):
-            removed = remove_ticker_from_watchlist(repository, remove_ticker)
-            if removed > 0:
-                st.success(f"Removed {remove_ticker}")
-            else:
-                st.warning(f"Ticker {remove_ticker} not found")
+    with remove_col:
+        if tickers:
+            remove_ticker = st.selectbox("Remove ticker", options=tickers)
+            if st.button("Remove", use_container_width=True):
+                removed = remove_ticker_from_watchlist(repository, remove_ticker)
+                if removed > 0:
+                    st.success(f"{remove_ticker} removed from watchlist.")
+                else:
+                    st.warning(f"{remove_ticker} was not found.")
+        else:
+            st.caption("No symbols to remove yet.")
+
+    refresh_lite = False
+    with refresh_col:
+        refresh_lite = st.button("Refresh Quotes", use_container_width=True)
+        if refresh_lite:
+            st.caption("Quote-first refresh completed. Fundamentals remain cache-aware.")
 
     result = build_command_center_rows(
         repository=repository,
@@ -511,31 +724,28 @@ def render_command_center_view() -> None:
     )
 
     if result.market_closed:
-        st.info(user_safe_message("market_closed"))
+        st.info("Market is closed. Showing the latest persisted snapshot view.")
 
     if result.read_only_mode:
-        st.warning(user_safe_message("read_only_mode"))
+        st.warning("Read-only mode is active due to provider limits. Data is served from cache/database.")
 
     if result.stale_tickers:
         st.warning(
-            user_safe_message("stale_data")
-            + " Affected: "
+            "Some quotes may be stale. Affected symbols: "
             + ", ".join(result.stale_tickers)
         )
 
     if not result.rows:
-        st.info("No tickers in watchlist. Add one to begin monitoring.")
+        st.info("Your watchlist is empty. Add a ticker above to start tracking opportunities.")
         return
 
-    st.dataframe(result.rows, use_container_width=True)
+    _render_kpi_cards(result.rows)
 
-    st.markdown("### Deep Dive")
-    for row in result.rows:
-        ticker = row["Ticker"]
-        if st.button(f"Open {ticker}", key=f"deep_dive_{ticker}", use_container_width=True):
-            st.session_state["selected_ticker"] = ticker
-            st.session_state["active_view"] = "deep_dive"
-            st.rerun()
+    st.markdown("### Live Watchlist Snapshot")
+    st.caption("Monitor each symbol’s current dislocation band, trend state, and readiness for deeper analysis.")
+    _render_watchlist_table(result.rows)
+
+    _render_deep_dive_actions(result.rows)
 
 
 def render_deep_dive_view(ticker: str) -> None:
@@ -567,8 +777,22 @@ def render_deep_dive_view(ticker: str) -> None:
 
 def main() -> None:
     st.set_page_config(page_title="AlphaDip 2026", layout="wide")
-    st.title("AlphaDip 2026")
-    st.caption("Trigger → Monitor → Confirm")
+    _inject_styles()
+
+    dark_mode = st.sidebar.toggle("Dark Mode", value=bool(st.session_state.get("dark_mode", False)))
+    st.session_state["dark_mode"] = dark_mode
+    _apply_theme_attribute(dark_mode)
+
+    sidebar_view = st.sidebar.radio(
+        "Navigation",
+        options=["Dashboard", "Ticker Analysis"],
+        index=0 if str(st.session_state.get("active_view", "command_center")) == "command_center" else 1,
+    )
+    st.sidebar.caption("Use Dashboard for watchlist management and Ticker Analysis for a focused stock review.")
+    st.session_state["active_view"] = "deep_dive" if sidebar_view == "Ticker Analysis" else "command_center"
+
+    st.title("AlphaDip")
+    st.caption("Institutional-style signal monitoring for long-term investors")
 
     missing = get_missing_secrets(REQUIRED_SECRETS)
     if missing:
@@ -585,6 +809,7 @@ def main() -> None:
         if selected_ticker:
             render_deep_dive_view(selected_ticker)
             return
+        st.info("Select a ticker from Command Center to open the Deep Dive view.")
         st.session_state["active_view"] = "command_center"
 
     render_command_center_view()
