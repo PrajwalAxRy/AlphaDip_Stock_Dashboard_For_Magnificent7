@@ -9,13 +9,7 @@ import pytest
 import requests
 
 from services.cache import AlphaDipCachePolicy
-from services.fmp_client import (
-    FMPAuthenticationError,
-    FMPClient,
-    FMPConnectivityError,
-    FMPRateLimitError,
-    FMPSubscriptionError,
-)
+from services.fmp_client import FMPClient, FMPRateLimitError
 from services.yfinance_client import YFinanceClient
 
 pytestmark = pytest.mark.unit
@@ -100,67 +94,6 @@ def test_http_429_switches_client_to_read_only_mode() -> None:
         client.get_quote("TSLA", use_cache=False)
 
     assert len(session.calls) == 1
-
-
-def test_http_401_is_classified_as_authentication_error() -> None:
-    session = FakeSession(responses=[FakeResponse(status_code=401, payload={"Error Message": "Invalid API KEY."})])
-    client = FMPClient(api_key="test-key", session=session)
-
-    with pytest.raises(FMPAuthenticationError):
-        client.get_quote("TSLA", use_cache=False)
-
-
-def test_request_exception_is_classified_as_connectivity_error() -> None:
-    error = requests.Timeout("request timed out")
-    session = FakeSession(
-        responses=[
-            FakeResponse(
-                status_code=200,
-                payload=[],
-                error=error,
-            )
-        ]
-    )
-    client = FMPClient(api_key="test-key", session=session)
-
-    with pytest.raises(FMPConnectivityError):
-        client.get_quote("TSLA", use_cache=False)
-
-
-def test_quote_uses_stable_endpoint_and_symbol_param() -> None:
-    session = FakeSession(
-        responses=[
-            FakeResponse(
-                status_code=200,
-                payload=[{"symbol": "MSFT", "price": 400.25, "changesPercentage": 1.2, "yearHigh": 468.0}],
-            )
-        ]
-    )
-    client = FMPClient(api_key="test-key", session=session)
-
-    client.get_quote("MSFT", use_cache=False)
-
-    assert session.calls[0]["url"].endswith("/stable/quote")
-    assert session.calls[0]["params"]["symbol"] == "MSFT"
-
-
-def test_legacy_endpoint_message_is_classified_as_subscription_error() -> None:
-    session = FakeSession(
-        responses=[
-            FakeResponse(
-                status_code=200,
-                payload={
-                    "Error Message": (
-                        "Legacy Endpoint : Due to Legacy endpoints being no longer supported"
-                    )
-                },
-            )
-        ]
-    )
-    client = FMPClient(api_key="test-key", session=session)
-
-    with pytest.raises(FMPSubscriptionError):
-        client.get_quote("AAPL", use_cache=False)
 
 
 def test_yfinance_ohlc_normalization_with_mocked_provider(monkeypatch: pytest.MonkeyPatch) -> None:

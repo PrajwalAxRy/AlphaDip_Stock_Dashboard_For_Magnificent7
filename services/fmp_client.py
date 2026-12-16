@@ -15,18 +15,6 @@ class FMPClientError(RuntimeError):
     pass
 
 
-class FMPAuthenticationError(FMPClientError):
-    pass
-
-
-class FMPConnectivityError(FMPClientError):
-    pass
-
-
-class FMPSubscriptionError(FMPClientError):
-    pass
-
-
 class FMPRateLimitError(FMPClientError):
     pass
 
@@ -60,9 +48,7 @@ class FMPClient:
         cache_policy: AlphaDipCachePolicy | None = None,
         logger: logging.Logger | None = None,
     ) -> None:
-        self.api_key = api_key.strip()
-        if not self.api_key:
-            raise FMPAuthenticationError("FMP API key is missing or empty.")
+        self.api_key = api_key
         self.base_url = base_url.rstrip("/")
         self.session = session
         self.timeout_seconds = timeout_seconds
@@ -77,7 +63,7 @@ class FMPClient:
             if cached is not None and isinstance(cached, QuoteData):
                 return cached
 
-        rows = self._request_json("/stable/quote", params={"symbol": normalized})
+        rows = self._request_json(f"/api/v3/quote/{normalized}")
         if not rows:
             raise FMPClientError(f"No quote data returned for ticker {normalized}.")
 
@@ -101,7 +87,7 @@ class FMPClient:
 
     def get_ratios_ttm(self, ticker: str) -> Dict[str, float | None]:
         normalized = _normalize_ticker(ticker)
-        rows = self._request_json("/stable/ratios-ttm", params={"symbol": normalized})
+        rows = self._request_json(f"/api/v3/ratios-ttm/{normalized}")
         row = rows[0] if rows and isinstance(rows[0], dict) else {}
         peg_raw = row.get("pegRatioTTM", row.get("pegRatio"))
         return {"ticker": normalized, "peg_ratio": _to_optional_float(peg_raw)}
@@ -109,8 +95,8 @@ class FMPClient:
     def get_cash_flow_statement_quarter(self, ticker: str, *, limit: int = 4) -> List[Dict[str, Any]]:
         normalized = _normalize_ticker(ticker)
         rows = self._request_json(
-            "/stable/cash-flow-statement",
-            params={"symbol": normalized, "period": "quarter", "limit": str(limit)},
+            f"/api/v3/cash-flow-statement/{normalized}",
+            params={"period": "quarter", "limit": str(limit)},
         )
 
         normalized_rows: List[Dict[str, Any]] = []
@@ -183,11 +169,6 @@ class FMPClient:
                 self.logger.error("fmp_rate_limited path=%s latency_ms=%s switched_read_only=true", path, latency_ms)
                 raise FMPRateLimitError("FMP API rate limit reached (HTTP 429).")
 
-            if response.status_code in (401, 403):
-                raise FMPAuthenticationError(
-                    f"FMP API key rejected (HTTP {response.status_code})."
-                )
-
             response.raise_for_status()
             payload = response.json()
             if isinstance(payload, list):
@@ -195,19 +176,7 @@ class FMPClient:
             if isinstance(payload, dict):
                 # Some error responses come as {"Error Message": ...}
                 if "Error Message" in payload:
-                    message = str(payload["Error Message"])
-                    lowered_message = message.lower()
-                    if "legacy endpoint" in lowered_message or "no longer supported" in lowered_message:
-                        raise FMPSubscriptionError(f"FMP endpoint access issue: {message}")
-                    if (
-                        "invalid api key" in lowered_message
-                        or "apikey invalid" in lowered_message
-                        or "not authorized" in lowered_message
-                        or "unauthorized" in lowered_message
-                        or "forbidden" in lowered_message
-                    ):
-                        raise FMPAuthenticationError(f"FMP authentication failed: {message}")
-                    raise FMPClientError(f"FMP error: {message}")
+                    raise FMPClientError(f"FMP error: {payload['Error Message']}")
                 return [payload]
             return []  # unexpected type — treat as empty
         except FMPRateLimitError:
@@ -215,7 +184,7 @@ class FMPClient:
         except requests.RequestException as exc:
             latency_ms = int((perf_counter() - start) * 1000)
             self.logger.error("fmp_request_error path=%s latency_ms=%s error=%s", path, latency_ms, exc)
-            raise FMPConnectivityError(f"FMP request failed for {path}.") from exc
+            raise FMPClientError(f"FMP request failed for {path}.") from exc
 
 
 def _normalize_ticker(ticker: str) -> str:
